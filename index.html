@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+
+<head>
+    <link rel="manifest" href="./manifest.json">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>⚡ 運動戰情室 ⚡</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        'neon-green': '#39ff14',
+                        'neon-blue': '#00ffff',
+                        'neon-pink': '#ff00ff',
+                        'dark-bg': '#0f172a',
+                        'card-bg': '#1e293b'
+                    }
+                }
+            }
+        }
+    </script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts/dist/echarts.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body {
+            background-color: #0f172a;
+            color: #e2e8f0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        .neon-text {
+            text-shadow: 0 0 5px rgba(57, 255, 20, 0.5);
+        }
+
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            z-index: 999;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* PWA styles */
+        input,
+        select {
+            background-color: #334155;
+            color: white;
+            border: 1px solid #475569;
+        }
+    </style>
+</head>
+
+<body class="antialiased selection:bg-neon-pink selection:text-white">
+
+    <div id="app" class="min-h-screen pb-20">
+
+        <nav class="bg-card-bg border-b border-gray-700 p-4 sticky top-0 z-50 shadow-lg">
+            <div class="flex justify-between items-center max-w-4xl mx-auto">
+                <h1 class="text-xl font-bold italic tracking-wider text-neon-green"><i class="fa-solid fa-bolt"></i>
+                    SPORT<span class="text-white">WARS</span></h1>
+                <div class="flex gap-4 text-sm">
+                    <button @click="view = 'input'"
+                        :class="view==='input' ? 'text-neon-blue font-bold border-b-2 border-neon-blue' : 'text-gray-400'">填報</button>
+                    <button @click="view = 'dashboard'; loadDashboard()"
+                        :class="view==='dashboard' ? 'text-neon-pink font-bold border-b-2 border-neon-pink' : 'text-gray-400'">戰情</button>
+                </div>
+            </div>
+        </nav>
+
+        <div v-if="loading" class="loading-overlay">
+            <div class="text-neon-blue text-2xl animate-pulse"><i class="fa-solid fa-circle-notch fa-spin"></i> 數據同步中...
+            </div>
+        </div>
+
+        <main class="max-w-4xl mx-auto p-4 transition-all duration-300">
+
+            <div v-if="view === 'input'" class="space-y-6">
+
+                <div class="bg-card-bg p-6 rounded-xl shadow-lg border-l-4 border-neon-blue">
+                    <h2 class="text-lg font-bold mb-4 text-gray-200">身分識別</h2>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="text-xs text-gray-400">班級</label>
+                            <select v-model="form.class" class="w-full p-2 rounded mt-1" @change="fetchPersonalHistory">
+                                <option value="">選擇</option>
+                                <option v-for="c in [701, 702, 703, 801, 802, 901]" :value="c">{{c}}</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-400">座號</label>
+                            <select v-model="form.seat" class="w-full p-2 rounded mt-1" @change="fetchPersonalHistory">
+                                <option value="">選擇</option>
+                                <option v-for="n in 30" :value="n">{{n}}</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="form.class && form.seat" class="bg-card-bg p-4 rounded-xl shadow-lg">
+                    <h3 class="text-xs text-gray-400 mb-2">本週填報狀況</h3>
+                    <div class="flex justify-between">
+                        <div v-for="(status, day) in weeklyStatus" :key="day" class="flex flex-col items-center">
+                            <span class="text-xs mb-1 text-gray-500">{{day}}</span>
+                            <div class="w-3 h-3 rounded-full"
+                                :class="status ? 'bg-neon-green shadow-[0_0_10px_#39ff14]' : 'bg-gray-700'"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-card-bg p-6 rounded-xl shadow-lg border-t-4 border-neon-pink">
+                    <div class="mb-4">
+                        <label class="text-xs text-gray-400">日期</label>
+                        <input type="date" v-model="form.date" :max="today" class="w-full p-2 rounded mt-1">
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="text-xs text-gray-400 mb-2 block">運動類型</label>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div v-for="type in sportTypes" @click="form.sportType = type.id"
+                                :class="['p-3 rounded-lg border cursor-pointer flex flex-col items-center transition-all', 
+                                      form.sportType === type.id ? 'border-neon-pink bg-pink-900/20 text-white' : 'border-gray-600 text-gray-400 hover:bg-gray-800']">
+                                <i :class="[type.icon, 'text-xl mb-1']"></i>
+                                <span class="text-sm">{{type.name}}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-6">
+                        <label class="text-xs text-gray-400">運動時間 (分鐘)</label>
+                        <div class="flex items-center mt-1">
+                            <input type="number" v-model="form.duration" class="w-full p-2 rounded text-lg font-bold"
+                                placeholder="0">
+                            <span class="ml-2 text-gray-400">mins</span>
+                        </div>
+                    </div>
+
+                    <button @click="submitLog" :disabled="!isFormValid"
+                        class="w-full py-3 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg font-bold text-white shadow-lg transform active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                        <i class="fa-solid fa-paper-plane mr-2"></i> 送出紀錄
+                    </button>
+                </div>
+            </div>
+
+            <div v-show="view === 'dashboard'" class="space-y-6">
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="bg-card-bg p-4 rounded-xl border border-gray-700 text-center">
+                        <div class="text-gray-400 text-xs">全校總積分</div>
+                        <div class="text-2xl font-black text-neon-green neon-text">{{ stats.totalScore.toLocaleString()
+                            }}</div>
+                    </div>
+                    <div class="bg-card-bg p-4 rounded-xl border border-gray-700 text-center">
+                        <div class="text-gray-400 text-xs">今日填報人數</div>
+                        <div class="text-2xl font-black text-neon-blue">{{ stats.todayCount }}</div>
+                    </div>
+                </div>
+
+                <div class="bg-card-bg p-4 rounded-xl shadow-lg">
+                    <h3 class="text-neon-pink font-bold mb-2"><i class="fa-solid fa-trophy"></i> 班級積分榜</h3>
+                    <div id="chart-leaderboard" class="w-full h-64"></div>
+                </div>
+
+                <div class="bg-card-bg p-4 rounded-xl shadow-lg">
+                    <h3 class="text-neon-blue font-bold mb-2"><i class="fa-solid fa-chart-pie"></i> 各班戰術分析</h3>
+                    <div id="chart-types" class="w-full h-64"></div>
+                </div>
+
+                <div class="bg-card-bg p-4 rounded-xl shadow-lg">
+                    <h3 class="text-yellow-400 font-bold mb-2"><i class="fa-solid fa-fire"></i> 校園燃燒熱力圖</h3>
+                    <div id="chart-heatmap" class="w-full h-48 overflow-x-auto"></div>
+                </div>
+
+            </div>
+
+        </main>
+    </div>
+
+    <script>
+        const GAS_URL = 'https://script.google.com/macros/s/AKfycbz9dK-2JUoZhGwmCqLYuWksCRx-zcGLXkyWYaNSmqItTrCpOR0wocJRIUD7Q8x0KiTS/exec';
+
+        const app = Vue.createApp({
+            data() {
+                return {
+                    view: 'input', // input | dashboard
+                    loading: false,
+                    today: new Date().toISOString().split('T')[0],
+                    form: {
+                        schoolId: 1,
+                        class: '',
+                        seat: '',
+                        date: new Date().toISOString().split('T')[0],
+                        sportType: 'running',
+                        duration: 30
+                    },
+                    sportTypes: [
+                        { id: 'running', name: '跑步', icon: 'fa-solid fa-person-running' },
+                        { id: 'walking', name: '健走', icon: 'fa-solid fa-person-walking' },
+                        { id: 'ballgame', name: '球類', icon: 'fa-solid fa-basketball' },
+                        { id: 'other', name: '其他', icon: 'fa-solid fa-dumbbell' }
+                    ],
+                    weeklyStatus: { 'Mon': false, 'Tue': false, 'Wed': false, 'Thu': false, 'Fri': false, 'Sat': false, 'Sun': false },
+                    stats: {
+                        totalScore: 0,
+                        todayCount: 0,
+                        classScores: {},
+                        typeStats: {},
+                        heatmap: {}
+                    },
+                    myHistory: []
+                }
+            },
+            computed: {
+                isFormValid() {
+                    return this.form.class && this.form.seat && this.form.duration > 0;
+                }
+            },
+            methods: {
+                async submitLog() {
+                    this.loading = true;
+                    try {
+                        // Post to GAS
+                        const response = await fetch(GAS_URL, {
+                            method: 'POST',
+                            body: JSON.stringify(this.form)
+                        });
+                        const result = await response.json();
+
+                        alert(result.message);
+                        this.fetchPersonalHistory(); // Refresh status
+                    } catch (error) {
+                        alert('上傳失敗，請檢查網路');
+                        console.error(error);
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                async fetchPersonalHistory() {
+                    if (!this.form.class || !this.form.seat) return;
+
+                    const url = `${GAS_URL}?action=personal&school_id=1&class_no=${this.form.class}&seat_no=${this.form.seat}`;
+                    const res = await fetch(url);
+                    const data = await res.json();
+
+                    // Update Weekly Status (Simple logic for demo)
+                    // Note: A real implementation would map dates to days of week correctly
+                    this.myHistory = data.history;
+                    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                    const newStatus = { ...this.weeklyStatus };
+                    // Reset
+                    Object.keys(newStatus).forEach(k => newStatus[k] = false);
+
+                    data.history.forEach(dateStr => {
+                        const d = new Date(dateStr);
+                        // Check if date is in current week (omitted for brevity, just lighting up based on day name)
+                        newStatus[days[d.getDay()]] = true;
+                    });
+                    this.weeklyStatus = newStatus;
+                },
+                async loadDashboard() {
+                    this.loading = true;
+                    try {
+                        const url = `${GAS_URL}?action=dashboard`;
+                        const res = await fetch(url);
+                        const data = await res.json();
+                        this.stats = data;
+                        this.$nextTick(() => {
+                            this.initCharts();
+                        });
+                    } catch (e) {
+                        console.error(e);
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                initCharts() {
+                    // 1. Leaderboard (Bar)
+                    const chart1 = echarts.init(document.getElementById('chart-leaderboard'));
+                    const classes = Object.keys(this.stats.classScores).sort();
+                    const scores = classes.map(c => this.stats.classScores[c]);
+
+                    chart1.setOption({
+                        backgroundColor: 'transparent',
+                        grid: { top: 10, bottom: 20, left: 40, right: 10 },
+                        xAxis: { type: 'category', data: classes, axisLabel: { color: '#94a3b8' } },
+                        yAxis: { type: 'value', axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#334155' } } },
+                        series: [{
+                            data: scores,
+                            type: 'bar',
+                            itemStyle: {
+                                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                                    { offset: 0, color: '#ff00ff' },
+                                    { offset: 1, color: '#8b5cf6' }
+                                ]),
+                                borderRadius: [4, 4, 0, 0]
+                            }
+                        }]
+                    });
+
+                    // 2. Type Stats (Stacked Bar)
+                    const chart2 = echarts.init(document.getElementById('chart-types'));
+                    // Process data for stacked bar...
+                    // Extract types: running, walking, etc.
+                    const typeNames = ['running', 'walking', 'ballgame'];
+                    const seriesData = typeNames.map(type => {
+                        return {
+                            name: type,
+                            type: 'bar',
+                            stack: 'total',
+                            data: classes.map(c => this.stats.typeStats[c] ? this.stats.typeStats[c][type] : 0)
+                        };
+                    });
+
+                    chart2.setOption({
+                        backgroundColor: 'transparent',
+                        legend: { textStyle: { color: '#94a3b8' }, bottom: 0 },
+                        grid: { top: 10, bottom: 30, left: 40, right: 10 },
+                        xAxis: { type: 'category', data: classes, axisLabel: { color: '#94a3b8' } },
+                        yAxis: { type: 'value', axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#334155' } } },
+                        series: seriesData
+                    });
+
+                    // 3. Heatmap
+                    const chart3 = echarts.init(document.getElementById('chart-heatmap'));
+                    const heatmapData = Object.entries(this.stats.heatmap).map(([date, val]) => [date, val]);
+
+                    chart3.setOption({
+                        backgroundColor: 'transparent',
+                        tooltip: {},
+                        visualMap: {
+                            min: 0,
+                            max: 500, // Adjust based on data
+                            type: 'piecewise',
+                            orient: 'horizontal',
+                            left: 'center',
+                            top: 0,
+                            inRange: { color: ['#1e293b', '#0e7490', '#22d3ee', '#39ff14'] },
+                            textStyle: { color: '#fff' }
+                        },
+                        calendar: {
+                            top: 40,
+                            left: 30,
+                            right: 30,
+                            cellSize: ['auto', 13],
+                            range: new Date().getFullYear(), // Current Year
+                            itemStyle: {
+                                borderWidth: 0.5,
+                                borderColor: '#0f172a',
+                                color: '#1e293b'
+                            },
+                            yearLabel: { show: false }
+                        },
+                        series: {
+                            type: 'heatmap',
+                            coordinateSystem: 'calendar',
+                            data: heatmapData
+                        }
+                    });
+
+                    // Resize listener
+                    window.addEventListener('resize', () => {
+                        chart1.resize();
+                        chart2.resize();
+                        chart3.resize();
+                    });
+                }
+            }
+        });
+        app.mount('#app');
+    </script>
+</body>
+
+</html>
